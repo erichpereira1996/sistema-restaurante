@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+
+
+
+<html lang="pt-BR">
+
+
+
+<head>
+
+
+
+<meta charset="UTF-8">
+
+
+
+<title>Cozinha</title>
+
+
+
+<link rel="stylesheet" href="shared.css">
+<script src="sound.js" defer></script>
+
+
+
+<script>
+
+
+
+// fetchInterceptor + auth
+
+
+
+(function(){
+
+
+
+  const token=localStorage.getItem('token');
+
+
+
+  if(!token && !location.pathname.endsWith('login.html')){ location.href='/login.html?redirect='+encodeURIComponent(location.pathname); return; }
+
+
+
+  const orig=window.fetch;
+
+
+
+  window.fetch=function(u,o){ o=o||{}; o.headers=Object.assign({},o.headers||{}, token?{'Authorization':'Bearer '+token}:{}); return orig(u,o).then(r=>{ if(r.status===401 && !location.pathname.endsWith('login.html')){ localStorage.clear(); location.href='/login.html?redirect='+encodeURIComponent(location.pathname); } return r; }); };
+
+
+
+})();
+
+
+
+</script></head>
+
+
+
+<body>
+
+
+
+<header>
+
+
+
+  <span> Cozinha - Pedidos</span>
+
+
+
+  <span id="count" style="font-size:14px;color:#90a4ae"></span>
+
+
+
+</header>
+
+
+
+<div class="container" id="grid"></div>
+
+
+
+<script>
+
+
+
+async function api(url,opts){const r=await fetch(url,opts);return r.json();}
+
+
+
+async function carregar(){
+
+
+
+  const items = await api('/api/kitchen');
+
+
+
+  const grid = document.getElementById('grid');
+
+
+
+  grid.innerHTML = '';
+
+
+
+  if(!items.length){ grid.innerHTML='<div class="empty">Nenhum pedido pendente 🎉</div>'; document.getElementById('count').textContent=''; return; }
+
+
+
+  // agrupar por pedido/mesa
+
+
+
+  const groups = {};
+
+
+
+  items.forEach(it=>{
+
+
+
+    const key = it.order_id;
+
+
+
+    if(!groups[key]) groups[key]={order_id:key,table:it.table_number,items:[]};
+
+
+
+    groups[key].items.push(it);
+
+
+
+  });
+
+
+
+  Object.values(groups).forEach(g=>{
+
+
+
+    const card = document.createElement('div');
+
+
+
+    card.className = 'card ' + (g.items.some(i=>i.status==='preparando')?'preparando':'');
+
+
+
+    let html = `<div class="head"><span>Mesa ${g.table}</span><span>#${g.order_id}</span></div>`;
+
+
+
+    g.items.forEach(it=>{
+
+
+
+      html += `<div class="item">${it.qty}x ${it.menu_name}${it.note?' <span class="note">('+it.note+')</span>':''}</div>`;
+
+
+
+    });
+
+
+
+    html += `<div class="actions">`;
+
+
+
+    const ids = g.items.map(i=>i.id).join(',');
+
+
+
+    html += `<button class="btn-prep" onclick="setStatus('${ids}','preparando')">Preparar</button>`;
+
+
+
+    html += `<button class="btn-pronto" onclick="setStatus('${ids}','pronto')">Pronto</button>`;
+
+
+
+    html += `<button style="background:#757575;color:#fff" onclick='imprimirComanda(${g.order_id}, ${JSON.stringify(g.items)}, ${g.table})'>🖨 Imprimir</button>`;
+
+
+
+    html += `</div>`;
+
+
+
+    card.innerHTML = html;
+
+
+
+    grid.appendChild(card);
+
+
+
+  });
+
+
+
+  document.getElementById('count').textContent = items.length + ' itens';
+
+
+
+}
+
+
+
+async function setStatus(ids,status){
+
+
+
+  for(const id of ids.split(',')){
+
+
+
+    await api('/api/items/'+id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+
+
+
+  }
+
+
+
+  carregar();
+
+
+
+}
+
+
+
+carregar();
+
+
+
+const es=new EventSource('/api/events');
+
+
+
+es.addEventListener('new_item',()=>carregar());
+
+
+
+es.addEventListener('item_status',()=>carregar());
+
+
+
+setInterval(carregar, 8000);
+
+
+
+
+
+
+
+function imprimirComanda(orderId,items,table){
+
+
+
+  const w=window.open('','_blank','width=320,height=480');
+
+
+
+  let h='<html><head><title>Comanda</title><link rel="stylesheet" href="shared.css"></head><body>';
+
+
+
+  h+='<h2>COMANDA COZINHA</h2><hr>';
+
+
+
+  h+='<div>Mesa: '+table+'</div><div>Pedido: #'+orderId+'</div><div>'+new Date().toLocaleString('pt-BR')+'</div><hr>';
+
+
+
+  items.forEach(it=>{h+='<div>'+it.qty+'x '+it.menu_name+(it.note?' ('+it.note+')':'')+'</div>';});
+
+
+
+  h+='<hr><div style=text-align:center>Obrigado!</div></body></html>';
+
+
+
+  w.document.write(h);w.document.close();setTimeout(()=>{w.print();},300);
+
+
+
+}
+
+
+
+</script>
+
+
+
+</body>
+
+
+
+</html>
+
+
+
+
+
+
+

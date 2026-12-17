@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+
+
+<html lang="pt-BR">
+
+
+<head>
+
+
+<meta charset="UTF-8">
+
+
+<title>Dashboard - Restaurante</title>
+
+
+<link rel="stylesheet" href="shared.css">
+<script src="sound.js" defer></script>
+
+
+<script>
+
+
+// fetchInterceptor + auth
+
+
+(function(){
+
+
+  const token=localStorage.getItem('token');
+
+
+  if(!token && !location.pathname.endsWith('login.html')){ location.href='/login.html?redirect='+encodeURIComponent(location.pathname); return; }
+
+
+  const orig=window.fetch;
+
+
+  window.fetch=function(u,o){ o=o||{}; o.headers=Object.assign({},o.headers||{}, token?{'Authorization':'Bearer '+token}:{}); return orig(u,o).then(r=>{ if(r.status===401 && !location.pathname.endsWith('login.html')){ localStorage.clear(); location.href='/login.html?redirect='+encodeURIComponent(location.pathname); } return r; }); };
+
+
+})();
+
+
+</script></head>
+
+
+<body>
+
+
+<header style="display:flex;justify-content:space-between;align-items:center">
+  <span>📊 Dashboard de Vendas</span>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input type="date" id="dateFilter" style="padding:6px;border-radius:8px;border:none">
+    <button onclick="resetDash()" style="padding:6px 12px;background:#d32f2f;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600">Zerar</button>
+    <a href="/admin.html" style="color:#fff;font-size:14px;text-decoration:none;opacity:.9;background:rgba(255,255,255,.15);padding:6px 12px;border-radius:8px">Admin</a>
+  </div>
+</header>
+
+
+<div class="container">
+
+
+  <div class="grid">
+
+
+    <div class="kpi"><div class="label">Faturamento hoje</div><div class="value" id="fat">R$ 0,00</div><div class="sub" id="data"></div></div>
+
+
+    <div class="kpi"><div class="label">Pedidos hoje</div><div class="value" id="ped">0</div></div>
+
+
+    <div class="kpi"><div class="label">Ticket médio</div><div class="value" id="ticket">R$ 0,00</div></div>
+
+
+    <div class="kpi"><div class="label">Mesas ocupadas</div><div class="value" id="mesas">0</div></div>
+
+
+  </div>
+
+
+  <div class="card">
+
+
+    <h3> Top 5 produtos hoje</h3>
+
+
+    <table id="topTable"><thead><tr><th>Produto</th><th>Qtd</th><th>Total</th><th></th></tr></thead><tbody></tbody></table>
+
+
+  </div>
+
+
+  <div class="card">
+
+
+    <h3>📂 Vendas por categoria</h3>
+
+
+    <table id="catTable"><thead><tr><th>Categoria</th><th>Total</th><th></th></tr></thead><tbody></tbody></table>
+
+
+  </div>
+
+
+  <div class="card" id="stockCard">
+
+
+    <h3>⚠ Estoque baixo (≤5)</h3>
+
+
+    <div id="stockAlerts"></div>
+
+
+  </div>
+
+
+  <div class="card">
+
+
+    <h3>📈 Últimos 7 dias</h3>
+
+
+    <table id="weekTable"><thead><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr></thead><tbody></tbody></table>
+
+
+  </div>
+
+
+</div>
+
+
+<script>
+
+
+async function api(u){const r=await fetch(u);return r.json();}
+
+
+async function carregar(){
+  const dt = document.getElementById('dateFilter').value || '';
+  const d = await api('/api/dashboard' + (dt ? '?date='+dt : ''));
+
+
+  document.getElementById('fat').textContent = 'R$ '+d.totalHoje.toFixed(2);
+
+
+  document.getElementById('ped').textContent = d.pedidosHoje;
+
+
+  document.getElementById('ticket').textContent = 'R$ '+d.ticketMedio.toFixed(2);
+
+
+  document.getElementById('mesas').textContent = d.mesasAtivas;
+
+
+  document.getElementById('data').textContent = d.date;
+
+
+  // top
+
+
+  const maxQtd = Math.max(...d.topProdutos.map(p=>p.qtd),1);
+
+
+  const tb = document.querySelector('#topTable tbody');
+
+
+  tb.innerHTML = '';
+
+
+  d.topProdutos.forEach(p=>{
+
+
+    tb.innerHTML += `<tr><td>${p.name}</td><td>${p.qtd}</td><td>R$ ${p.total.toFixed(2)}</td><td><div class="bar"><div style="width:${(p.qtd/maxQtd*100)}%"></div></div></td></tr>`;
+
+
+  });
+
+
+  // categorias
+
+
+  const maxCat = Math.max(...d.porCategoria.map(c=>c.total),1);
+
+
+  const cb = document.querySelector('#catTable tbody');
+
+
+  cb.innerHTML = '';
+
+
+  d.porCategoria.forEach(c=>{
+
+
+    cb.innerHTML += `<tr><td>${c.category}</td><td>R$ ${c.total.toFixed(2)}</td><td><div class="bar"><div style="width:${(c.total/maxCat*100)}%"></div></div></td></tr>`;
+
+
+  });
+
+
+  // estoque
+
+
+  const sa = document.getElementById('stockAlerts');
+
+
+  if(!d.estoqueBaixo.length) sa.innerHTML = '<div style="color:#666;font-size:14px">Tudo ok! ✅</div>';
+
+
+  else sa.innerHTML = d.estoqueBaixo.map(e=>`<div class="alert">⚠ ${e.name} — apenas ${e.stock} em estoque</div>`).join('');
+
+  // formas de pagamento
+  const payCard = document.getElementById('payCard');
+  if(payCard && d.payMethods){ payCard.innerHTML = d.payMethods.map(pm=>'<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px"><span>'+(pm.payment_method||'dinheiro')+'</span><span>'+pm.c+' pedidos - R$ '+pm.total.toFixed(2)+'</span></div>').join('') || '<div style="color:#666;font-size:13px">Sem dados</div>'; }
+  // semana
+  const w = await api('/api/dashboard/week');
+
+
+  const wb = document.querySelector('#weekTable tbody');
+
+
+  wb.innerHTML = '';
+
+
+  w.forEach(r=>{ wb.innerHTML += `<tr><td>${r.dia}</td><td>${r.pedidos}</td><td>R$ ${r.total.toFixed(2)}</td></tr>`; });
+
+
+}
+
+
+carregar();
+
+
+setInterval(carregar, 10000);
+
+
+</script>
+
+
+</body>
+
+
+</html>
+
+
+
+
+

@@ -1,0 +1,70 @@
+
+
+
+
+*{box-sizing:border-box;margin:0;padding:0}
+
+
+
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#263238;color:#fff}
+
+
+
+header{background:#000;padding:16px 20px;font-size:20px;font-weight:700;display:flex;justify-content:space-between;align-items:center}
+
+
+
+.container{padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+
+
+
+.card{background:#37474f;border-radius:12px;padding:14px;border-left:6px solid #ff9800}
+
+
+
+.card.preparando{border-left-color:#2196f3}
+
+
+
+.card .head{display:flex;justify-content:space-between;margin-bottom:8px;font-weight:700;font-size:16px}
+
+
+
+.card .mesa{color:#ff9800}
+
+
+
+.card .item{padding:6px 0;border-bottom:1px solid #455a64;font-size:15px}
+
+
+
+.card .item:last-child{border-bottom:none}
+
+
+
+.card .note{font-size:12px;color:#b0bec5;font-style:italic}
+
+
+
+.card .actions{display:flex;gap:8px;margin-top:10px}
+
+
+
+.card button{flex:1;padding:8px;border:none;border-radius:8px;cursor:pointer;font-weight:600}
+
+
+
+.btn-prep{background:#2196f3;color:#fff}
+
+
+
+.btn-pronto{background:#4caf50;color:#fff}
+
+
+
+.empty{text-align:center;padding:40px;color:#90a4ae;font-size:18px;grid-column:1/-1}
+
+
+
+
+/*JS*/

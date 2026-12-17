@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="shared.css">
+<script src="sound.js" defer></script>
+<title>Login - Restaurante</title>
+<style>
+.login-wrapper{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+.login-card{background:var(--surface);border-radius:24px;padding:32px;width:100%;max-width:400px;box-shadow:var(--shadow-lg);border:1px solid var(--border)}
+.login-header{text-align:center;margin-bottom:24px}
+.login-header h1{font-size:24px;font-weight:800;color:var(--text);margin-bottom:6px}
+.login-header .sub{color:var(--text-muted);font-size:14px}
+label{display:block;font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.02em}
+.input-group{position:relative;margin-bottom:16px}
+.input-group input{padding-left:40px}
+.input-group:before{content:'';position:absolute;left:12px;top:50%;transform:translateY(-50%);width:18px;height:18px;background:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 fill=%22none%22 stroke=%22%237c3aed%22 stroke-width=%222%22 viewBox=%220 0 24 24%22><path stroke-linecap=%22round%22 stroke-linejoin=%22round%22 d=%22M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z%22/%22></svg>') center/18px no-repeat}
+.err{color:var(--danger);font-size:13px;margin-bottom:16px;display:none;background:#fef2f2;padding:10px;border-radius:8px;border-left:3px solid var(--danger)}
+.hint{text-align:center;font-size:12px;color:var(--text-muted);margin-top:16px}
+</style>
+</head>
+<body>
+<div class="login-wrapper">
+  <div class="login-card">
+    <div class="login-header">
+      <h1>🍽 Restaurante</h1>
+      <div class="sub">Faça login para acessar o sistema</div>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="input-group mt-2">
+      <input id="user" type="text" placeholder="Usuário" autocomplete="username">
+    </div>
+    <div class="input-group">
+      <input id="pass" type="password" placeholder="Senha" autocomplete="current-password">
+    </div>
+    <button class="btn btn-primary btn-lg mt-4" onclick="login()">Entrar</button>
+    <div class="hint">Padrão: admin / admin123</div>
+  </div>
+</div>
+<script>
+async function login(){
+  const username = document.getElementById('user').value.trim();
+  const password = document.getElementById('pass').value;
+  const err = document.getElementById('err');
+  err.style.display='none';
+  try {
+    const r = await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    const data = await r.json();
+    if(!r.ok){ err.textContent=data.error||'Erro'; err.style.display='block'; return; }
+    localStorage.setItem('token', data.token);
+    localStorage.setItem('user', JSON.stringify(data.user));
+    const redirect = new URLSearchParams(location.search).get('redirect') || (data.user.role==='admin' ? '/admin.html' : '/');
+    location.href = redirect;
+  } catch(e){ err.textContent='Erro de conexão'; err.style.display='block'; }
+}
+document.getElementById('pass').addEventListener('keydown', e=>{ if(e.key==='Enter') login(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: restaurante
+    env: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /data/restaurante.db
+    disk:
+      name: restaurante-data
+      mountPath: /data
+      sizeGB: 1

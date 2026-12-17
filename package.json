@@ -1,0 +1,15 @@
+{
+  "name": "sistema-restaurante",
+  "version": "1.0.0",
+  "description": "Sistema de pedidos para restaurante - garcom (mobile) + cozinha/caixa (PC)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.0",
+    "qrcode": "^1.5.4"
+  }
+}

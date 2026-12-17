@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Restaurante - Garçom</title>
+<link rel="stylesheet" href="shared.css">
+<script src="sound.js" defer></script>
+<script>
+(function(){
+  const token=localStorage.getItem('token');
+  if(!token){ location.href='/login.html?redirect='+encodeURIComponent(location.pathname); return; }
+  const orig=window.fetch;
+  window.fetch=function(u,o){ o=o||{}; o.headers=Object.assign({},o.headers||{}, token?{'Authorization':'Bearer '+token}:{}); return orig(u,o).then(r=>{ if(r.status===401 && !location.pathname.endsWith('login.html')){ localStorage.clear(); location.href='/login.html?redirect='+encodeURIComponent(location.pathname); } return r; }); };
+})();
+</script>
+</head>
+<body>
+<header id="header">
+  <button class="back hidden" id="backBtn" onclick="goBack()">← Voltar</button>
+  <span id="title">Mesas</span>
+  <span id="mesaBadge" style="background:#d32f2f;color:#fff;border-radius:50%;width:20px;height:20px;display:none;align-items:center;justify-content:center;font-size:11px;font-weight:700;position:absolute;right:50px;top:14px">0</span>
+  <button onclick="logout()" style="position:absolute;right:12px;top:14px;background:rgba(255,255,255,.2);border:none;color:#fff;font-size:12px;padding:4px 8px;border-radius:6px;cursor:pointer">Sair</button>
+</header>
+
+<div class="container hidden" id="viewPaying" style="padding-bottom:0"></div>
+<div class="container" id="viewMesas">
+  <div class="mesas" id="mesasGrid"></div>
+</div>
+
+<div class="container hidden" id="viewMenu">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <div style="font-weight:700;margin-bottom:8px;color:#d32f2f">Cardápio</div>
+      <div class="cats" id="cats"></div>
+      <div class="menu-list" id="menuList" style="margin-top:10px"></div>
+    </div>
+    <div>
+      <div style="font-weight:700;margin-bottom:8px;color:#d32f2f">Pedido atual</div>
+      <div id="pedidoItems"></div>
+      <div style="margin-top:12px;font-size:22px;font-weight:700;position:sticky;bottom:0;background:#fff;padding:10px 0;border-top:2px solid #d32f2f">Total: R$ <span id="pedidoTotal">0.00</span></div>
+      <button id="btnFinalizar" onclick="finalizarPedido()" style="width:100%;margin-top:12px;background:#ff9800;color:#fff;border:none;border-radius:10px;padding:14px;font-size:16px;font-weight:600;cursor:pointer">✓ Finalizar pedido</button>
+      <div id="finalizarInfo" style="font-size:12px;color:#666;text-align:center;margin-top:6px"></div>
+      <button onclick="cancelarMesa()" style="width:100%;margin-top:8px;background:#757575;color:#fff;border:none;border-radius:10px;padding:12px;font-size:15px;font-weight:600;cursor:pointer">Cancelar / Liberar mesa</button>
+      <div id="payArea"></div>
+      <div id="qrcode-mobile" style="margin-top:12px;text-align:center"></div>
+    </div>
+  </div>
+</div>
+
+<div class="cart hidden" id="cart" style="display:none">
+  <div class="cart-row">
+    <span>Itens no pedido: <b id="cartCount">0</b></span>
+    <span class="cart-total">R$ <span id="cartTotal">0.00</span></span>
+  </div>
+  <button onclick="abrirPedido()">Ver pedido / enviar</button>
+</div>
+
+<div class="modal" id="modalItem">
+  <div class="modal-content">
+    <h3 id="modalTitle"></h3>
+    <input type="number" id="modalQty" value="1" min="1">
+    <textarea id="modalNote" placeholder="Observação (ex: sem cebola)"></textarea>
+    <div class="actions">
+      <button class="btn-cancel" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-ok" onclick="confirmarItem()">Adicionar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let mesaAtual = null;
+let orderId = null;
+let cart = [];
+let mesasCache = [];
+let menuData = [];
+let categorias = [];
+let catAtiva = null;
+
+async function api(url, opts){
+  try {
+    const r = await fetch(url, opts);
+    if(!r.ok){ let e = {}; try { e = await r.json(); } catch(x){} throw new Error(e.error || 'HTTP ' + r.status); }
+    return r.json();
+  } catch(e){ console.error('API error:', e); throw e; }
+}
+
+async function carregarMesas(){
+  carregarPagamentos();
+  const g = document.getElementById('mesasGrid');
+  g.innerHTML = '<div style="color:#999;padding:20px;text-align:center">Carregando mesas...</div>';
+  try {
+    const mesas = await api('/api/tables');
+  mesasCache = mesas;
+    g.innerHTML = '';
+    if(!Array.isArray(mesas)){ g.innerHTML = '<div style="color:#d32f2f;padding:20px;text-align:center">Erro: ' + (mesas.error||'resposta inválida') + '</div>'; return; }
+    if(!mesas.length){ g.innerHTML = '<div style="color:#999;padding:20px;text-align:center">Nenhuma mesa cadastrada. Cadastre no painel Admin.</div>'; return; }
+    mesas.forEach(m => {
+      const d = document.createElement('div');
+      d.className = 'mesa' + (m.status==='ocupada'?' ocupada':'');
+      d.innerHTML = '<div class="num">Mesa ' + m.number + '</div><div class="st">' + (m.status==='ocupada'?'Ocupada':'Livre') + '</div>';
+      d.onclick = () => selecionarMesa(m);
+      g.appendChild(d);
+    });
+  } catch(e){
+    g.innerHTML = '<div style="color:#d32f2f;padding:20px;text-align:center">Erro: ' + e.message + '. Faça login novamente.</div>';
+  }
+}
+
+async function selecionarMesa(m){
+  mesaAtual = m;
+  const order = await api('/api/orders', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({table_id:m.id})});
+  orderId = order.id;
+  const open = await api('/api/orders/open/'+m.id);
+  cart = open && open.items ? open.items.map(i=>({menu_id:i.menu_id,name:i.menu_name,price:i.price,qty:i.qty,note:i.note,id:i.id,status:i.status})) : [];
+  document.getElementById('title').textContent = 'Mesa '+m.number+' - Cardápio';
+  document.getElementById('backBtn').classList.remove('hidden');
+  document.getElementById('viewMesas').classList.add('hidden');
+  document.getElementById('viewMenu').classList.remove('hidden');
+  document.getElementById('cart').classList.remove('hidden');
+  await carregarMenu();
+  atualizarCart();
+  renderPedido();
+}
+
+async function carregarMenu(){
+  menuData = await api('/api/menu');
+  categorias = [...new Set(menuData.map(i=>i.category))];
+  catAtiva = categorias[0];
+  renderCats();
+  renderMenu();
+}
+
+function renderCats(){
+  const c = document.getElementById('cats');
+  c.innerHTML = '';
+  categorias.forEach(cat => {
+    const d = document.createElement('div');
+    d.className = 'cat' + (cat===catAtiva?' active':'');
+    d.textContent = cat;
+    d.onclick = () => { catAtiva=cat; renderCats(); renderMenu(); };
+    c.appendChild(d);
+  });
+}
+
+function renderMenu(){
+  const list = document.getElementById('menuList');
+  list.innerHTML = '';
+  menuData.filter(i=>i.category===catAtiva).forEach(item => {
+    const d = document.createElement('div');
+    d.className = 'menu-item';
+    d.innerHTML = '<div class="info"><div class="name">' + item.name + '</div><div class="price">R$ ' + item.price.toFixed(2) + '</div></div><button onclick="abrirModal(' + item.id + ')">+</button>';
+    list.appendChild(d);
+  });
+}
+
+let itemSelecionado = null;
+function abrirModal(menuId){
+  itemSelecionado = menuData.find(i=>i.id===menuId);
+  document.getElementById('modalTitle').textContent = itemSelecionado.name;
+  document.getElementById('modalQty').value = 1;
+  document.getElementById('modalNote').value = '';
+  document.getElementById('modalItem').classList.add('show');
+}
+function fecharModal(){ document.getElementById('modalItem').classList.remove('show'); }
+
+async function confirmarItem(){
+  const qty = parseInt(document.getElementById('modalQty').value)||1;
+  const note = document.getElementById('modalNote').value.trim();
+  const item = await api('/api/orders/'+orderId+'/items', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({menu_id:itemSelecionado.id,qty,note:note||null})});
+  cart.push({menu_id:item.menu_id,name:item.menu_name,price:item.price,qty:item.qty,note:item.note,id:item.id,status:item.status});
+  fecharModal();
+  atualizarCart();
+  renderPedido();
+}
+
+function atualizarCart(){
+  document.getElementById('cartCount').textContent = cart.reduce((s,i)=>s+i.qty,0);
+  const total = cart.reduce((s,i)=>s+i.qty*i.price,0);
+  document.getElementById('cartTotal').textContent = total.toFixed(2);
+}
+
+function abrirPedido(){
+  renderPedido();
+}
+function renderPedido(){
+  // remove items with qty 0
+  cart = cart.filter(i => i.qty > 0);
+  const el = document.getElementById('pedidoItems');
+  el.innerHTML = '';
+  if(!cart.length){ el.innerHTML = '<div style="color:#999;padding:12px;text-align:center">Nenhum item no pedido</div>'; }
+  cart.forEach(i => {
+    const d = document.createElement('div');
+    d.className = 'pedido-item';
+    const info = document.createElement('div');
+    const badge = i.status==='rascunho' ? ' <span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#eee;color:#666">✏️ rascunho</span>'
+      : i.status==='aguardando_caixa' ? ' <span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#fff3e0;color:#e65100">⏳ caixa</span>'
+      : i.status==='pendente' ? ' <span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#fce4ec;color:#880e4f">👨🍳 cozinha</span>'
+      : i.status==='preparando' ? ' <span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#e3f2fd;color:#1565c0">🔥 preparando</span>'
+      : i.status==='pronto' ? ' <span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#e8f5e9;color:#2e7d32">✓ pronto</span>'
+      : '';
+    info.innerHTML = '<span class="qty">' + i.qty + 'x</span>' + i.name + badge + (i.note?' <small>('+i.note+')</small>':'');
+    const right = document.createElement('div');
+    right.textContent = 'R$ ' + (i.qty*i.price).toFixed(2);
+    const btn = document.createElement('button');
+    btn.textContent = '🗑️';
+    btn.style.cssText = 'background:none;border:none;font-size:18px;cursor:pointer;margin-left:8px';
+    btn.onclick = function(){ removerItem(i.id); };
+    right.appendChild(btn);
+    d.appendChild(info);
+    d.appendChild(right);
+    el.appendChild(d);
+  });
+  const total = cart.reduce((s,i)=>s+i.qty*i.price,0);
+  document.getElementById('pedidoTotal').textContent = total.toFixed(2);
+  const drafts = cart.filter(i=>i.status==='rascunho').length;
+  const btn = document.getElementById('btnFinalizar');
+  const info = document.getElementById('finalizarInfo');
+  if(btn){
+    btn.style.display = drafts > 0 ? 'block' : 'none';
+    btn.textContent = '✓ Finalizar pedido (' + drafts + ' ' + (drafts===1?'item':'itens') + ')';
+  }
+  if(info){
+    const waiting = cart.filter(i=>i.status==='aguardando_caixa').length;
+    info.textContent = drafts===0 && waiting>0 ? '⏳ ' + waiting + ' item(ns) aguardando caixa validar' : '';
+  }
+  atualizarCart();
+}
+
+async function finalizarPedido(){
+  if(!confirm('Finalizar pedido e enviar para validação do caixa?')) return;
+  try {
+    await api('/api/orders/'+orderId+'/finalize', {method:'POST'});
+    // reload open order to get updated statuses
+    const open = await api('/api/orders/open/'+mesaAtual.id);
+    if(open) cart = open.items.map(i=>({menu_id:i.menu_id,name:i.menu_name,price:i.price,qty:i.qty,note:i.note,id:i.id,status:i.status}));
+    renderPedido();
+    alert('Pedido finalizado! Aguardando caixa validar.');
+  } catch(e){ alert('Erro: '+e.message); }
+}
+async function enviarCozinha(){
+  alert('Itens salvos! Aguardando caixa liberar para a cozinha.');
+  renderPedido();
+}
+
+// --- Pagamento: só aparece quando o caixa finaliza a conta (conta_fechada) ---
+let payingBills = [];
+async function carregarPagamentos(){
+  try {
+    payingBills = await api('/api/bills/awaiting-payment');
+  } catch(e){ payingBills = []; }
+  renderPayingBanners();
+}
+function renderPayingBanners(){
+  const wrap = document.getElementById('viewPaying');
+  if(!wrap) return;
+  if(!payingBills.length){ wrap.classList.add('hidden'); wrap.innerHTML=''; return; }
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = payingBills.map(b=>`
+    <div style="background:#e8f5e9;border:2px solid #43a047;border-radius:12px;padding:14px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <div>
+          <div style="font-weight:700;font-size:17px">💳 Mesa ${b.table_number} — finalizada, pronta para pagamento!</div>
+          <div style="font-size:13px;color:#2e7d32">Total: R$ ${Number(b.totalWithCommission||b.total).toFixed(2)}${b.payment_method && b.payment_method!=='qr_code' ? ' • ' + b.payment_method : ''}</div>
+        </div>
+        <button onclick="receberPagamento(${b.table_id})" style="background:#43a047;color:#fff;border:none;border-radius:10px;padding:12px 16px;font-weight:700;cursor:pointer;white-space:nowrap">Receber pagamento</button>
+      </div>
+      <div id="pay-panel-${b.table_id}" style="margin-top:12px"></div>
+    </div>`).join('');
+}
+async function receberPagamento(tableId){
+  const b = payingBills.find(x=>x.table_id===tableId);
+  const panel = document.getElementById('pay-panel-'+tableId);
+  if(!b || !panel) return;
+  // toggle: if already open, close
+  if(panel.dataset.open==='1'){ panel.dataset.open='0'; panel.innerHTML=''; return; }
+  panel.dataset.open='1';
+  panel.innerHTML = `
+    <div style="background:#fff;border-radius:10px;padding:14px;text-align:center">
+      <div style="font-size:15px;margin-bottom:10px">Total: <b style="font-size:18px;color:#2e7d32">R$ ${Number(b.totalWithCommission||b.total).toFixed(2)}</b></div>
+      <button onclick="gerarQRCodePagamento(${tableId})" style="width:100%;background:#43a047;color:#fff;border:none;border-radius:10px;padding:14px;font-size:16px;font-weight:600;cursor:pointer">📱 Gerar QR Code PIX</button>
+      <div id="qrcode-pay-${tableId}" style="margin-top:12px;text-align:center"></div>
+      <select id="payMethod-${tableId}" style="width:100%;margin-top:8px;padding:10px;border:1px solid #ddd;border-radius:10px;font-size:14px">
+  <option value="dinheiro">Dinheiro</option>
+  <option value="maquina">Máquina (cartão)</option>
+  <option value="qr_code">QR Code (PIX)</option>
+</select>
+<button onclick="confirmarPagamento(${tableId})" style="width:100%;margin-top:8px;background:#1565c0;color:#fff;border:none;border-radius:10px;padding:12px;font-size:15px;font-weight:600;cursor:pointer">✓ Confirmar pagamento e liberar mesa</button>
+    </div>`;
+}
+async function gerarQRCodePagamento(tableId){
+  const container = document.getElementById('qrcode-pay-'+tableId);
+  if(!container) return;
+  container.innerHTML = '<div style="color:#666;padding:12px">Gerando QR Code...</div>';
+  try {
+    const data = await api('/api/bill/'+tableId+'/qrcode');
+    if(data.error){ container.innerHTML = '<div style="color:#d32f2f;padding:12px">'+data.error+'</div>'; return; }
+    container.innerHTML = '<img src="'+data.qrCode+'" style="max-width:240px;border:1px solid #ddd;border-radius:8px;background:#fff"><div style="margin-top:8px;font-size:13px;color:#666">PIX • '+(data.bank||'')+' • Total: R$ '+data.total+'</div><button onclick="copiarPix(\''+data.payload+'\')" style="margin-top:8px;padding:8px 16px;background:#1565c0;color:#fff;border:none;border-radius:8px;cursor:pointer">Copiar código PIX</button>';
+startPayAutoCheck(tableId);
+  } catch(e){
+    container.innerHTML = '<div style="color:#d32f2f;padding:12px">Erro ao gerar QR Code</div>';
+  }
+}
+async function confirmarPagamento(tableId){
+  if(!confirm('Confirmar pagamento recebido e liberar a mesa?')) return;
+  try {
+    const pm = document.getElementById('payMethod-'+tableId)?.value || 'dinheiro';
+    await api('/api/bill/'+tableId+'/pay', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payment_method:pm})});
+    if(mesaAtual && mesaAtual.id===tableId){ mesaAtual=null; orderId=null; cart=[]; goBack(); }
+    await carregarPagamentos();
+    await carregarMesas();
+  } catch(e){ alert('Erro ao mostrar pagamento: '+e.message); }
+}
+// Auto-verificação de pagamento QR Code a cada 5 segundos
+let payCheckTimer = null;
+function startPayAutoCheck(tableId){
+  if(payCheckTimer) clearInterval(payCheckTimer);
+  payCheckTimer = setInterval(async()=>{
+    try {
+      const r = await api('/api/bill/'+tableId+'/status');
+      if(r.pago){
+        clearInterval(payCheckTimer);
+        payCheckTimer = null;
+        const container = document.getElementById('qrcode-pay-'+tableId);
+        if(container) container.innerHTML = '<div style="color:#2e7d32;padding:12px;text-align:center">✅ Pagamento confirmado automaticamente!</div>';
+        if(mesaAtual && mesaAtual.id===tableId){ mesaAtual=null; orderId=null; cart=[]; goBack(); }
+        await carregarPagamentos();
+        await carregarMesas();
+      }
+    }catch(e){}
+  }, 5000);
+}
+async function cancelarMesa(){
+  if(!confirm('Cancelar pedido e liberar a mesa? (Itens enviados à cozinha serão removidos)')) return;
+  try {
+    const open = await api('/api/orders/open/'+mesaAtual.id);
+    if(open && open.items){
+      for(const item of open.items){
+        try { await api('/api/items/'+item.id, {method:'DELETE'}); } catch(e){}
+      }
+    }
+    await api('/api/bill/'+mesaAtual.id+'/close', {method:'POST'});
+    alert('Mesa liberada!');
+  } catch(e){ alert('Erro: ' + e.message); }
+  goBack();
+}
+async function removerItem(itemId){
+  if(!confirm('Remover este item do pedido?')) return;
+  try {
+    await api('/api/items/'+itemId, {method:'DELETE'});
+    cart = cart.filter(i => i.id !== itemId);
+    atualizarCart();
+    renderPedido();
+  } catch(e){ alert('Erro ao remover: ' + e.message); }
+}
+function goBack(){
+  document.getElementById('viewMenu').classList.add('hidden');
+  document.getElementById('cart').classList.add('hidden');
+  document.getElementById('backBtn').classList.add('hidden');
+  document.getElementById('title').textContent = 'Mesas';
+  document.getElementById('viewMesas').classList.remove('hidden');
+  mesaAtual=null; orderId=null; cart=[];
+  carregarMesas();
+}
+
+const es = new EventSource('/api/events?token='+localStorage.getItem('token'));
+es.addEventListener('bill_closed', (e) => {
+  const data = JSON.parse(e.data);
+  if (window.sound) sound.paymentDone();
+  if (Notification && Notification.permission === 'granted') {
+    new Notification('Conta finalizada!', { body: 'Mesa ' + data.table_number + ' pronta para pagamento - R$ ' + data.total.toFixed(2) });
+  }
+  if (navigator.vibrate) navigator.vibrate([200,100,200]);
+  carregarPagamentos();
+  if (mesaAtual && mesaAtual.id === data.table_id) renderPedido();
+});
+es.addEventListener('item_status', (e) => {
+  const data = JSON.parse(e.data);
+  if (data.status === 'pronto') {
+    if (window.sound) sound.itemReady();
+    if (Notification && Notification.permission === 'granted') {
+      new Notification('Pedido pronto!', { body: 'Mesa ' + data.item.table_number + ' - ' + data.item.menu_name });
+    }
+    if (navigator.vibrate) navigator.vibrate([200,100,200]);
+    const t = document.createElement('div');
+    t.style.cssText = 'position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#2e7d32;color:#fff;padding:12px 20px;border-radius:8px;z-index:200;font-weight:600';
+    t.textContent = 'Pronto: Mesa ' + data.item.table_number + ' - ' + data.item.menu_name;
+    document.body.appendChild(t);
+    setTimeout(()=>t.remove(), 4000);
+    if (mesaAtual && mesaAtual.id === data.item.table_id) {
+      const badge = document.getElementById('mesaBadge');
+      badge.style.display = 'flex';
+      badge.textContent = '1';
+    }
+    carregarPagamentos();
+  }
+});
+
+function logout(){ localStorage.clear(); location.href="/login.html"; }
+window.logout = logout;
+
+if (Notification && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
+  Notification.requestPermission();
+}
+
+carregarMesas();
+</script>
+</body>
+</html>
