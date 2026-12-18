@@ -5,3 +5,5 @@ data/*.db-wal
 *.log
 .env
 .DS_Thumbs
+
+dist/
